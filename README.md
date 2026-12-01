@@ -19,7 +19,7 @@ and `extension.js` is not touched at all — not rewritten, and no `.bak` create
 
 ### Patch 3 is still needed
 
-Patch 3 is a separate problem, and Anthropic has **not** changed it — the `IS_FULL_EDITOR` guards are still present and unchanged in the shipped extension through 2.1.331.
+Patch 3 is a separate problem, and Anthropic has **not** fixed it — the `IS_FULL_EDITOR` guards are still present in the shipped extension through 2.1.333. In 2.1.333 the standalone guards moved into a helper function (see [Helper form](#patch-3--webview-permission-handler-is_full_editor-bypass-removal) below); script version 2.3.0 handles that.
 
 The extension records whether the chat tab occupies the main editing area. If the answer is yes it deliberately skips the diff tab and shows the inline diff in the chat instead, and it also leaves the diff tab's accept checkmarks unconnected.
 
@@ -157,7 +157,7 @@ Starting in extension v2.1.59, the webview's permission handler skips opening th
 
 This patch removes the `IS_FULL_EDITOR` guards from `webview/index.js`, restoring the diff tab behavior. They appear in two shapes, in two different places:
 
-**Standalone form (ext v2.1.59 onward, still present in 2.1.331):** the check is its own `if`/`return` in the permission handler, once per tool handler (Edit, Write). It controls whether the diff tab opens at all. The patch deletes the whole statement.
+**Standalone form (ext v2.1.59 through 2.1.331):** the check is its own `if`/`return` in the permission handler, once per tool handler (Edit, Write). It controls whether the diff tab opens at all. The patch deletes the whole statement.
 
 ```js
 // Before:
@@ -184,11 +184,23 @@ if(window.IS_FULL_EDITOR||!t.acceptDiff||y!==null)return;
 if(!t.acceptDiff||y!==null)return;
 ```
 
-Both forms coexist in the same version — 2.1.314 and 2.1.319 each have two standalone instances alongside one compound instance — so the script applies both sets of patterns in a single run.
+**Helper form (ext v2.1.333):** the two standalone guards became `if(!y6(t))return;`, and the `IS_FULL_EDITOR` test moved into the helper together with a new `confined` test. The patch removes the `IS_FULL_EDITOR` test and keeps the `confined` test.
+
+```js
+// Before:
+function y6(e){return!window.IS_FULL_EDITOR&&!e.config.peek()?.confined}
+
+// After:
+function y6(e){return!e.config.peek()?.confined}
+```
+
+The helper has a third caller, `TRe`, which sets `asks` for the in-chat diff viewer and returns true when the diff cannot open in a tab. Patching the helper makes all three callers treat the editor-tab webview the same as the sidebar, which is what Patch 3 did on earlier versions.
+
+Both the standalone (or, from 2.1.333, the helper) form and the compound form exist in the same version — 2.1.314 through 2.1.331 each have two standalone instances alongside one compound instance; 2.1.333 has one helper and one compound instance — so the script applies all the patterns in a single run.
 
 The two shapes are not duplicates of each other; they gate different things, and stripping only one leaves half the behavior broken:
 
-- The **standalone** guards decide whether the diff tab opens. With them in place, the edit falls back to inline accept/reject in the chat and no tab appears.
+- The **standalone** guards (the helper from 2.1.333) decide whether the diff tab opens. With them in place, the edit falls back to inline accept/reject in the chat and no tab appears.
 - The **compound** guard decides how an accept is routed. The helper returns the file path only when every disjunct passes; the caller then wires up `acceptDiff`. When the helper returns early, the caller falls through to `e.accept(y||e.inputs)` — plain inline accept — so the diff tab's ✓ and the per-hunk ✓ have nothing behind them and acceptance only works from the chat panel.
 
 The extension's output channel distinguishes the two routes. With the compound guard still active, accepting logs `diff_accepted_from_panel` and `accept_diff from panel ... found: true`. With it stripped, accepting from the tab logs `hunk_accepted <uri> line N` and `diff_accepted` with no panel lines.
@@ -206,7 +218,7 @@ Since `extension.js` is minified with different variable names in each version, 
 
 ### Finding the Diff Patch Point
 - **Anchor string:** `"leftTempFileProvider.createFile"` — a log message in the diff function's catch block
-- **Context matching:** From that anchor, matches through to the end of the catch block: the log string, anything up to the end of the `info()` call, then `LEFTURIVAR=PROVIDER.createFile(PATHVAR,<anything>).uri}`. That one pattern covers both shapes seen so far — `createFile(r,"")` up to 2.1.314 and `createFile(r,b)` from 2.1.319 — and yields the left-side URI, temp file provider, and file path variable names. The CRLF check is inserted at the closing `}`.
+- **Context matching:** From that anchor, matches through to the end of the catch block: the log string, the shortest stretch of anything (braces included), then `LEFTURIVAR=PROVIDER.createFile(PATHVAR,<anything>).uri}`. That one pattern covers the three shapes seen so far — `createFile(r,"")` directly after the `info()` call up to 2.1.314, `createFile(r,b)` from 2.1.319, and from 2.1.333 an `if(...){...}` block between the `info()` call and the `createFile` call. Up to script version 2.2.0 the pattern did not allow braces in that gap, so on 2.1.333 it found no patch point and did not detect Anthropic's CRLF wrapper. The match yields the left-side URI, temp file provider, and file path variable names. The CRLF check is inserted at the closing `}`.
 - **Content variable:** Read from the statement immediately after the catch block, which passes the left-side content to the edit function: `let X=EDITFUNC(CONTENTVAR,EDITSVAR)`. The edit function's name is already known from Patch 1. This is the variable the diff's right-hand side is built from, so it is the one that has to be normalized.
 
 Earlier versions of the script found the content variable by looking backwards for `let URIVAR=XX.Uri.file(PATHVAR),CONTENTVAR=""`. That broke in 2.1.319, which moved both variables into the middle of a longer declaration list so nothing was preceded by `let`. Reading the variable from the edit-function call does not depend on where it was declared.
@@ -221,12 +233,13 @@ The minifier sometimes uses `$` in identifiers — as a standalone variable (the
 - **File:** `webview/index.js` in the extension directory
 - **Patterns:**
   - Standalone: `if(window.IS_FULL_EDITOR)return;` → removed entirely
+  - Helper (2.1.333): `{return!window.IS_FULL_EDITOR&&!X.config.peek()?.confined}` → `{return!X.config.peek()?.confined}`
   - Compound (leading): `(window.IS_FULL_EDITOR||` → `(`
   - Compound (middle): `||window.IS_FULL_EDITOR||` → `||`
   - Compound (trailing): `||window.IS_FULL_EDITOR)` → `)`
 - **Why paren-anchored for the compound forms:** `IS_FULL_EDITOR` is also used legitimately in CSS class ternaries (`window.IS_FULL_EDITOR?cls:""`), conditional rendering (`!window.IS_FULL_EDITOR&&...`), and session state (`isFullEditor:window.IS_FULL_EDITOR`). Anchoring on `(` and `)` matches only the guard disjunction and leaves these intact.
-- **Action:** All four patterns are applied globally in a single run — in 2.1.314, 2.1.319, 2.1.322, 2.1.323, 2.1.325, 2.1.330 and 2.1.331 the script removes 2 standalone + 1 compound = 3 occurrences, out of 9 total `window.IS_FULL_EDITOR` uses
-- **Detection:** If no patterns match, assumes already patched. This is an absence-of-match test, not a check that the guards are gone, so a future version using a shape none of the four patterns cover would again be reported as already patched while its guard stayed active.
+- **Action:** All five patterns are applied globally in a single run — in 2.1.314, 2.1.319, 2.1.322, 2.1.323, 2.1.325, 2.1.330 and 2.1.331 the script removes 2 standalone + 1 compound = 3 occurrences, out of 9 total `window.IS_FULL_EDITOR` uses. In 2.1.333 it removes 1 helper + 1 compound = 2, also out of 9, leaving 7.
+- **Detection:** If no patterns match, assumes already patched. This is an absence-of-match test, not a check that the guards are gone, so a future version using a shape none of the five patterns cover would again be reported as already patched while its guard stayed active. This happened in part on 2.1.333 with script version 2.2.0: it removed only the compound guard, reported "removed 1", and the diff tab did not open. Script version 2.2.0 also printed "All patches applied successfully!" after failing to find the diff patch point; 2.3.0 prints a different final line in that case.
 
 ### Safety Features
 - Creates `.bak` backups for both `extension.js` and `webview/index.js` before modifying
@@ -236,7 +249,7 @@ The minifier sometimes uses `$` in identifiers — as a standalone variable (the
 ## Notes
 
 - Patches 1 & 2 (CRLF) were developed and tested on extension versions 2.1.56 through 2.1.322. 2.1.322 is the last version that needs them; from 2.1.323 the script skips them.
-- Patch 3 (IS_FULL_EDITOR) was developed and tested on extension versions 2.1.59 through 2.1.331, where the guards are still 2 standalone + 1 compound out of 9 `window.IS_FULL_EDITOR` uses, unchanged since 2.1.314. It is not needed on versions before 2.1.59 since the IS_FULL_EDITOR check did not exist yet.
+- Patch 3 (IS_FULL_EDITOR) was developed and tested on extension versions 2.1.59 through 2.1.333. From 2.1.314 through 2.1.331 the guards were 2 standalone + 1 compound out of 9 `window.IS_FULL_EDITOR` uses; in 2.1.333 they are 1 helper + 1 compound out of 9. Script version 2.3.0 was verified on 2.1.333 (byte-compared against an independently built expected file, and the diff tab opened in the session that was failing) and on 2.1.331 (output byte-identical to 2.2.0's). It was not re-tested on the pre-2.1.323 shapes, for lack of copies of those versions. It is not needed on versions before 2.1.59 since the IS_FULL_EDITOR check did not exist yet.
 - Breakages up to and including 2.1.251 were all in the script's regexes rather than the extension's logic. 2.1.319 was the first one where the diff function itself changed. When a run fails, check for a new identifier shape first, then for a changed statement shape around the anchor.
 - **2.1.319 added a path check that can change what the left side of the diff contains.** Before opening the diff, the extension calls `VPe`, which walks the file's path with `lstat`, `opendirNofollow` and `readlink` looking for anything that may lead off the machine — network mounts, UNC or WSL paths, symlinks leaving the tree, unreadable ancestry. The open workspace folders are passed in as the `anchor`: trusted roots that let the walk short-circuit. They are **not** a containment boundary, so an ordinary local file outside the workspace still passes. When the check does fail, the extension throws `"Not opened: the path may lead to another machine"`, appends `(file not read)` to the diff tab title, and builds the left side from the edit's `oldString` values joined with newlines rather than from the file on disk. The diff tab still opens, but the left side is not the real file. This is how Anthropic's extension behaves, not something the patch changes. If a diff's left side looks wrong, check the tab title for `(file not read)` first.
 - All patches tested on both Windows and Linux (Remote SSH).

@@ -109,6 +109,18 @@
  *           2.1.314 and 2.1.322 (old shape, all three applied, extension.js
  *           byte-identical to the previously verified patch output).
  *           Note there is no 2.1.324; it was never released.
+ *
+ *   2.3.0 - Extension 2.1.333. The webview's two standalone guards became
+ *           if(!y6(t))return;, where y6 is
+ *           function y6(e){return!window.IS_FULL_EDITOR&&!e.config.peek()?.confined}.
+ *           Patch 3 now removes the IS_FULL_EDITOR test from that function and keeps
+ *           the confined test. The compound guard is unchanged.
+ *           In extension.js an if-block now sits between the
+ *           "leftTempFileProvider.createFile" log call and the createFile call, so
+ *           the diff patch point was not found and the script did not detect
+ *           Anthropic's CRLF wrapper. The pattern now allows braces in that gap.
+ *           The final message no longer says "All patches applied successfully!"
+ *           when the diff patch point was not found.
  */
 
 const fs = require('fs');
@@ -228,14 +240,16 @@ function findDiffPatchPoint(content, editFuncName) {
   // In 2.1.319 the log call gained a third argument and the createFile call
   // takes the content variable instead of "":
   //   ...info("leftTempFileProvider.createFile",r,String(j)),m=t.createFile(r,b).uri}
-  // One pattern covers both: the log string, then anything up to the end of the
-  // info() call, then LEFTURIVAR=PROVIDER.createFile(PATHVAR,<anything>).uri}
+  // In 2.1.333 an if-block sits between the log call and the createFile call:
+  //   ...info("leftTempFileProvider.createFile",f,ma(String(F))),!C&&!w){...}S=t.createFile(f,b).uri}
+  // One pattern covers all three: the log string, then the shortest stretch of
+  // anything (braces included), then LEFTURIVAR=PROVIDER.createFile(PATHVAR,<anything>).uri}
   const ltfpIdx = content.indexOf('leftTempFileProvider.createFile');
   if (ltfpIdx === -1) return null;
 
-  const searchArea = content.substring(ltfpIdx, ltfpIdx + 300);
+  const searchArea = content.substring(ltfpIdx, ltfpIdx + 600);
   const catchEndMatch = searchArea.match(
-    /leftTempFileProvider\.createFile"[^{}]{0,80}?\),([\w$]+)=([\w$]+)\.createFile\(([\w$]+),[^)]{0,20}\)\.uri\}/
+    /leftTempFileProvider\.createFile"[\s\S]{0,400}?[,;{}]([\w$]+)=([\w$]+)\.createFile\(([\w$]+),[^)]{0,20}\)\.uri\}/
   );
   if (!catchEndMatch) return null;
 
@@ -473,7 +487,12 @@ if (fs.existsSync(webviewPath)) {
   // just the IS_FULL_EDITOR disjunct and its adjacent `||`, anchored on the enclosing
   // parens so we don't touch the other legitimate IS_FULL_EDITOR uses (CSS class
   // toggles, conditional rendering, session state).
+  // In 2.1.333 the two standalone guards became if(!y6(t))return;, where
+  //   function y6(e){return!window.IS_FULL_EDITOR&&!e.config.peek()?.confined}
+  // We remove the IS_FULL_EDITOR test from that function and keep the confined test.
   const patterns = [
+    [/\{return!window\.IS_FULL_EDITOR&&!([\w$]+)\.config\.peek\(\)\?\.confined\}/g,
+     '{return!$1.config.peek()?.confined}'],          // y6-style helper (2.1.333)
     [/\(window\.IS_FULL_EDITOR\|\|/g, '('],          // leading disjunct
     [/\|\|window\.IS_FULL_EDITOR\|\|/g, '||'],        // middle disjunct
     [/\|\|window\.IS_FULL_EDITOR\)/g, ')'],           // trailing disjunct
@@ -506,5 +525,9 @@ if (fs.existsSync(webviewPath)) {
   console.log('  -> Patch 3 skipped: webview/index.js not found (may be a different extension layout)');
 }
 
-console.log('\nAll patches applied successfully!');
+if (diffPoint) {
+  console.log('\nAll patches applied successfully!');
+} else {
+  console.log('\nFinished, but the diff function patch point was not found (see the error above).');
+}
 console.log('Please reload VS Code (Ctrl+Shift+P -> "Developer: Reload Window") for changes to take effect.');
