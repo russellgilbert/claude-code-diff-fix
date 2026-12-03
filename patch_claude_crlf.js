@@ -121,6 +121,15 @@
  *           Anthropic's CRLF wrapper. The pattern now allows braces in that gap.
  *           The final message no longer says "All patches applied successfully!"
  *           when the diff patch point was not found.
+ *
+ *   2.3.1 - Extension 2.1.335. The diff function now calls Anthropic's CRLF
+ *           wrapper inside a conditional expression, k=A&&h?cle(s):Elt(v,s), so
+ *           the call follows ':' instead of '='. The call pattern now accepts
+ *           '=', '?' or ':' before the callee. Patch 3 needed no change: it
+ *           removes 2 checks, as on 2.1.333. The new IS_FULL_EDITOR use in
+ *           2.1.335, dP(e,window.IS_FULL_EDITOR) in the component that shows the
+ *           "Open diff" link in a permission request, is not a guard on the diff
+ *           tab and is left alone.
  */
 
 const fs = require('fs');
@@ -285,10 +294,12 @@ function findDiffPatchPoint(content, editFuncName) {
   //
   //   2.1.319:  }let S=XPe(b,i),E=JPe(i),...
   //   2.1.325:  }let S,b=o,C;try{S=qq(E,s)}catch(G){...
+  //   2.1.335:  }let k,x=E,D;try{k=A&&h?cle(s):Elt(v,s)}catch(ce){...
   //
-  // So match the first =CALLEE(CONTENTVAR,EDITSVAR) in the tail rather than
-  // insisting the call be the first statement.
-  const callMatch = tail.match(/=([\w$]+)\(([\w$]+),([\w$]+)\)/);
+  // So match the first CALLEE(CONTENTVAR,EDITSVAR) in the tail that follows
+  // =, ? or : rather than insisting the call be the first statement. The
+  // one-argument call cle(s) in 2.1.335 does not match the two-argument pattern.
+  const callMatch = tail.match(/[=?:]([\w$]+)\(([\w$]+),([\w$]+)\)/);
   if (!callMatch) return null;
 
   const calleeName = callMatch[1];
