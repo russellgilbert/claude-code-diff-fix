@@ -1,6 +1,23 @@
 # Claude Code CRLF Diff Bug — Fix Instructions
 
-## NOTE: Anthropic fixed the CRLF bug in version 2.1.323 of the extension
+## NOTE: On extension 2.1.336 and later, no patch is needed
+
+Anthropic fixed both problems this script works around: the CRLF bug in 2.1.323 (Patches 1 and 2) and the `IS_FULL_EDITOR` failure in 2.1.336 (Patch 3). Verified on 2026-12-04 with stock, unpatched 2.1.336 on Windows and on Linux over Remote SSH: a multi-line edit to a CRLF file opened the diff tab, and its checkmarks worked, including in the session that had been failing.
+
+On 2.1.336 the script detects this and changes nothing:
+
+```
+  -> Extension handles CRLF itself via Wut() (Anthropic fixed this in ext 2.1.323).
+  -> Patches 1 and 2 not needed; extension.js left unmodified.
+  -> Patch 3 not needed: the webview has no IS_FULL_EDITOR guard on the diff tab (Anthropic removed it in ext 2.1.336).
+  -> webview/index.js left unmodified.
+
+This extension version needs none of the patches. No files were changed, and no reload is needed.
+```
+
+The rest of this document applies to versions before 2.1.336.
+
+## Anthropic fixed the CRLF bug in version 2.1.323 of the extension
 
 Anthropic's changelog entry for version 2.1.323 reads:
 
@@ -15,11 +32,17 @@ The script detects this automatically. On 2.1.323 and later it reports:
   -> Patches 1 and 2 not needed; extension.js left unmodified.
 ```
 
-and `extension.js` is not touched at all — not rewritten, and no `.bak` created for it. Only `webview/index.js` is modified, for Patch 3. On 2.1.322 and earlier, all three patches apply as before. The detection looks for Anthropic's wrapper function itself rather than comparing version numbers, so it keeps working on future releases.
+and `extension.js` is not touched at all — not rewritten, and no `.bak` created for it. Only `webview/index.js` is modified, for Patch 3, and from 2.1.336 not that either. On 2.1.322 and earlier, all three patches apply as before. The detection looks for Anthropic's wrapper function itself rather than comparing version numbers, so it keeps working on future releases.
 
-### Patch 3 is still needed
+### Patch 3 is needed from 2.1.59 through 2.1.335
 
-Patch 3 is a separate problem, and Anthropic has **not** fixed it — the `IS_FULL_EDITOR` guards are still present in the shipped extension through 2.1.335. In 2.1.333 the standalone guards moved into a helper function (see [Helper form](#patch-3--webview-permission-handler-is_full_editor-bypass-removal) below); script version 2.3.0 handles that.
+Patch 3 is a separate problem. The `IS_FULL_EDITOR` guards are present in the shipped extension through 2.1.335. In 2.1.333 the standalone guards moved into a helper function (see [Helper form](#patch-3--webview-permission-handler-is_full_editor-bypass-removal) below); script version 2.3.0 handles that.
+
+Anthropic removed them in 2.1.336. The helper became `function WD(e){return!e.config.peek()?.confined}` and the accept guard `if(!t.acceptDiff||B!==null)return;`, which is what Patch 3 produced on 2.1.333 and 2.1.335. The 2.1.336 changelog does not name the fix; the closest entry is:
+
+> [VSCode] Improved chats opened from the session list: edits open in a diff tab again where there is room beside the chat
+
+which suggests (not confirmed) that sessions opened from the session list were the ones with the wrong `IS_FULL_EDITOR` value. One `IS_FULL_EDITOR` use that Patch 3 used to make irrelevant is still there in 2.1.336: the function that sets `asks` for the in-chat diff viewer now tests `window.IS_FULL_EDITOR` directly. It does not decide whether the diff tab opens.
 
 The extension records whether the chat tab occupies the main editing area. If the answer is yes it deliberately skips the diff tab and shows the inline diff in the chat instead, and it also leaves the diff tab's accept checkmarks unconnected.
 
@@ -49,15 +72,15 @@ What misleads here is "Claude Code: Open in New Tab", which starts a *new* sessi
 
 Patch 3 removes the guards entirely, so wherever the value comes from, it stops mattering.
 
-**If the diff tab opens normally for you, you don't need to run this script at all.** Run it when the output channel shows the guard firing.
+**If the diff tab opens normally for you, you don't need to run this script at all.** Run it when the output channel shows the guard firing. On 2.1.336 and later, update the extension instead.
 
-### After every extension update
+### After every extension update (up to 2.1.335)
 
 Updating the extension replaces `webview/index.js` with a fresh copy, so Patch 3 is lost and the problem can return. Re-run the script after each update and reload your windows. The previous `.bak` is not overwritten.
 
 ## The Problem
 
-The rest of this document describes the bugs as they were, and still are on extensions before 2.1.323. See the note above for what applies to current versions.
+The rest of this document describes the bugs as they were, and still are on extensions before 2.1.323 (CRLF) and 2.1.336 (`IS_FULL_EDITOR`). See the notes above for what applies to current versions.
 
 When Claude Code edits a file that uses Windows-style line endings (CRLF / `\r\n`), multi-line edits fail to open in the side-by-side diff preview tab. Instead, only a small inline diff appears in the chat window, with no surrounding context. Single-line edits work fine.
 
@@ -249,7 +272,7 @@ The minifier sometimes uses `$` in identifiers — as a standalone variable (the
 ## Notes
 
 - Patches 1 & 2 (CRLF) were developed and tested on extension versions 2.1.56 through 2.1.322. 2.1.322 is the last version that needs them; from 2.1.323 the script skips them.
-- Patch 3 (IS_FULL_EDITOR) was developed and tested on extension versions 2.1.59 through 2.1.335. From 2.1.314 through 2.1.331 the guards were 2 standalone + 1 compound out of 9 `window.IS_FULL_EDITOR` uses; in 2.1.333 they are 1 helper + 1 compound out of 9, and in 2.1.335 the same 2 out of 10. Script version 2.3.1 was verified on 2.1.335 on Linux (`extension.js` left byte-identical to stock, output byte-identical to 2.3.0's on 2.1.335, 2.1.333 and 2.1.331, and a multi-line edit to a CRLF file opened the diff tab in the session that had been failing). On Windows the script's output on 2.1.335 matched Linux's, and after a reload the diff tab opened. Script version 2.3.0 was verified on 2.1.333 (byte-compared against an independently built expected file, and the diff tab opened in the session that was failing) and on 2.1.331 (output byte-identical to 2.2.0's). It was not re-tested on the pre-2.1.323 shapes, for lack of copies of those versions. It is not needed on versions before 2.1.59 since the IS_FULL_EDITOR check did not exist yet.
+- Patch 3 (IS_FULL_EDITOR) was developed and tested on extension versions 2.1.59 through 2.1.335. From 2.1.314 through 2.1.331 the guards were 2 standalone + 1 compound out of 9 `window.IS_FULL_EDITOR` uses; in 2.1.333 they are 1 helper + 1 compound out of 9, and in 2.1.335 the same 2 out of 10. Script version 2.3.1 was verified on 2.1.335 on Linux (`extension.js` left byte-identical to stock, output byte-identical to 2.3.0's on 2.1.335, 2.1.333 and 2.1.331, and a multi-line edit to a CRLF file opened the diff tab in the session that had been failing). On Windows the script's output on 2.1.335 matched Linux's, and after a reload the diff tab opened. Script version 2.3.0 was verified on 2.1.333 (byte-compared against an independently built expected file, and the diff tab opened in the session that was failing) and on 2.1.331 (output byte-identical to 2.2.0's). It was not re-tested on the pre-2.1.323 shapes, for lack of copies of those versions. It is not needed on versions before 2.1.59 since the IS_FULL_EDITOR check did not exist yet, nor on 2.1.336 and later, where Anthropic removed the guards; script version 2.4.0 reports that and leaves 2.1.336 byte-identical to stock.
 - Breakages up to and including 2.1.251 were all in the script's regexes rather than the extension's logic. 2.1.319 was the first one where the diff function itself changed. When a run fails, check for a new identifier shape first, then for a changed statement shape around the anchor.
 - **2.1.319 added a path check that can change what the left side of the diff contains.** Before opening the diff, the extension calls `VPe`, which walks the file's path with `lstat`, `opendirNofollow` and `readlink` looking for anything that may lead off the machine — network mounts, UNC or WSL paths, symlinks leaving the tree, unreadable ancestry. The open workspace folders are passed in as the `anchor`: trusted roots that let the walk short-circuit. They are **not** a containment boundary, so an ordinary local file outside the workspace still passes. When the check does fail, the extension throws `"Not opened: the path may lead to another machine"`, appends `(file not read)` to the diff tab title, and builds the left side from the edit's `oldString` values joined with newlines rather than from the file on disk. The diff tab still opens, but the left side is not the real file. This is how Anthropic's extension behaves, not something the patch changes. If a diff's left side looks wrong, check the tab title for `(file not read)` first.
 - All patches tested on both Windows and Linux (Remote SSH).

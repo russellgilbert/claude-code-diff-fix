@@ -130,6 +130,18 @@
  *           2.1.335, dP(e,window.IS_FULL_EDITOR) in the component that shows the
  *           "Open diff" link in a permission request, is not a guard on the diff
  *           tab and is left alone.
+ *
+ *   2.4.0 - Extension 2.1.336. Anthropic removed the IS_FULL_EDITOR guards from
+ *           the diff-tab path: the helper is function WD(e){return!e.config.peek()?.confined}
+ *           and the accept guard is if(!t.acceptDiff||B!==null)return;. That is
+ *           what Patch 3 produced on 2.1.333 and 2.1.335, so Patch 3 is not needed
+ *           from 2.1.336 on. Verified with the stock extension on Linux and Windows:
+ *           the diff tab opened and its checkmarks worked.
+ *           The script used to report "appears to be already applied" and "All
+ *           patches applied successfully!" on 2.1.336 although nothing was patched.
+ *           When no pattern matches, there is no webview .bak, and the helper has
+ *           no IS_FULL_EDITOR test, it now says Patch 3 is not needed. When no patch
+ *           is needed at all, it says so and does not ask for a reload.
  */
 
 const fs = require('fs');
@@ -489,6 +501,7 @@ if (!extensionChanged) {
 // --- Patch 3: Remove IS_FULL_EDITOR check from webview/index.js ---
 const webviewPath = path.join(info.dir, 'webview', 'index.js');
 const webviewBakPath = webviewPath + '.bak';
+let patch3NotNeeded = false;
 
 if (fs.existsSync(webviewPath)) {
   let webviewContent = fs.readFileSync(webviewPath, 'utf8');
@@ -529,6 +542,15 @@ if (fs.existsSync(webviewPath)) {
 
     fs.writeFileSync(webviewPath, webviewContent);
     console.log('  -> Patch 3 applied: removed ' + totalMatches + ' IS_FULL_EDITOR check(s) from webview/index.js');
+  } else if (!fs.existsSync(webviewBakPath) &&
+             /\{return!([\w$]+)\.config\.peek\(\)\?\.confined\}/.test(webviewContent)) {
+    // Anthropic removed the guards in 2.1.336: the helper is stock
+    //   function WD(e){return!e.config.peek()?.confined}
+    // with no IS_FULL_EDITOR test, and there is no .bak, so the script never
+    // patched this file.
+    patch3NotNeeded = true;
+    console.log('  -> Patch 3 not needed: the webview has no IS_FULL_EDITOR guard on the diff tab (Anthropic removed it in ext 2.1.336).');
+    console.log('  -> webview/index.js left unmodified.');
   } else {
     console.log('  -> Patch 3 (IS_FULL_EDITOR) appears to be already applied, skipping.');
   }
@@ -536,9 +558,13 @@ if (fs.existsSync(webviewPath)) {
   console.log('  -> Patch 3 skipped: webview/index.js not found (may be a different extension layout)');
 }
 
-if (diffPoint) {
-  console.log('\nAll patches applied successfully!');
+if (diffPoint && diffPoint.upstreamHandlesCrlf && patch3NotNeeded) {
+  console.log('\nThis extension version needs none of the patches. No files were changed, and no reload is needed.');
 } else {
-  console.log('\nFinished, but the diff function patch point was not found (see the error above).');
+  if (diffPoint) {
+    console.log('\nAll patches applied successfully!');
+  } else {
+    console.log('\nFinished, but the diff function patch point was not found (see the error above).');
+  }
+  console.log('Please reload VS Code (Ctrl+Shift+P -> "Developer: Reload Window") for changes to take effect.');
 }
-console.log('Please reload VS Code (Ctrl+Shift+P -> "Developer: Reload Window") for changes to take effect.');
